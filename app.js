@@ -3,6 +3,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
 const env = require('./config/env');
+const { getRootInfo, getHealth } = require('./controllers/healthController');
 const publicRoutes = require('./routes/publicRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
@@ -70,6 +71,9 @@ app.use(
     }
   })
 );
+
+app.get('/', getRootInfo);
+app.get('/health', getHealth);
 
 app.use('/api', publicRoutes);
 app.use('/api/admin', adminRoutes);

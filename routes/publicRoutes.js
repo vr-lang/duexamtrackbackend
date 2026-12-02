@@ -13,6 +13,7 @@ const {
   extractAdmitCard,
   matchAdmitCard
 } = require('../controllers/admitCardController');
+const { getHealth, getReadiness } = require('../controllers/healthController');
 const { generateTimetablePdf } = require('../controllers/timetableController');
 const { admitCardUpload } = require('../middleware/upload');
 
@@ -26,9 +27,8 @@ const uploadLimiter = rateLimit({
   message: { success: false, message: 'Too many requests, please try again shortly.' }
 });
 
-router.get('/health', (_req, res) => {
-  res.json({ success: true, status: 'ok', service: 'du-exam-tracker-api' });
-});
+router.get('/health', getHealth);
+router.get('/health/ready', getReadiness);
 
 router.get('/courses', listPublicCourses);
 router.get('/sessions', listPublicSessions);
