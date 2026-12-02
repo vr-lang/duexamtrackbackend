@@ -3,8 +3,24 @@ const path = require('path');
 const jwt = require('jsonwebtoken');
 const env = require('../config/env');
 const Course = require('../models/Course');
+const SiteMetric = require('../models/SiteMetric');
 const { extractAdmitCardInfo } = require('../services/admitCardExtractor');
 const { matchPapersToDatesheets } = require('../services/paperMatchingService');
+
+async function incrementMetric(key) {
+  try {
+    await SiteMetric.findOneAndUpdate(
+      { key },
+      {
+        $inc: { totalCount: 1 },
+        $set: { lastEventAt: new Date() }
+      },
+      { upsert: true }
+    );
+  } catch (err) {
+    console.warn('[Metric Warning]', err.message);
+  }
+}
 
 async function cleanupStaleTempFiles() {
   try {
@@ -110,6 +126,8 @@ async function extractAdmitCard(req, res, next) {
     await safeUnlink(tempFilePath);
     tempFilePath = null;
 
+    await incrementMetric('admit_cards_tested');
+
     return res.json({
       success: true,
       extracted
@@ -148,6 +166,8 @@ async function matchAdmitCard(req, res, next) {
       studentCategory: studentCategory || '',
       papers: inputPapers
     });
+
+    await incrementMetric('timetables_matched');
 
     return res.json({
       success: true,

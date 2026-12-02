@@ -4,6 +4,7 @@ const Subject = require('../models/Subject');
 const Examination = require('../models/Examination');
 const ExaminationSession = require('../models/ExaminationSession');
 const AdminActivity = require('../models/AdminActivity');
+const SiteMetric = require('../models/SiteMetric');
 
 async function logAdminActivity({ adminEmail, action, targetType, targetTitle, details = '' }) {
   try {
@@ -33,7 +34,8 @@ async function getDashboard(_req, res, next) {
       recentUploadsCount,
       recentUploads,
       recentlyUpdated,
-      recentActivity
+      recentActivity,
+      metrics
     ] = await Promise.all([
       Datesheet.countDocuments(),
       Datesheet.countDocuments({ status: 'published' }),
@@ -52,8 +54,13 @@ async function getDashboard(_req, res, next) {
         .sort({ lastUpdated: -1 })
         .limit(5)
         .lean(),
-      AdminActivity.find().sort({ createdAt: -1 }).limit(10).lean()
+      AdminActivity.find().sort({ createdAt: -1 }).limit(10).lean(),
+      SiteMetric.find({ key: { $in: ['admit_cards_tested', 'timetables_matched'] } }).lean()
     ]);
+
+    const metricMap = new Map(metrics.map((m) => [m.key, m]));
+    const admitCardsMetric = metricMap.get('admit_cards_tested');
+    const timetablesMetric = metricMap.get('timetables_matched');
 
     return res.json({
       success: true,
@@ -64,7 +71,10 @@ async function getDashboard(_req, res, next) {
         totalSubjects,
         totalExaminations,
         totalSessions,
-        recentUploadsCount
+        recentUploadsCount,
+        totalAdmitCardsTested: admitCardsMetric?.totalCount ?? 0,
+        lastAdmitCardTestedAt: admitCardsMetric?.lastEventAt || null,
+        totalTimetablesGenerated: timetablesMetric?.totalCount ?? 0
       },
       recentUploads,
       recentlyUpdated,

@@ -338,6 +338,9 @@ describe('DU Exam Tracker Full-Stack API Integration Tests', () => {
     assert.equal(dashRes.status, 200);
     assert.ok(dashRes.body.stats.totalDatesheets >= 2);
     assert.ok(dashRes.body.stats.publishedDatesheets >= 2);
+    assert.ok(dashRes.body.stats.totalAdmitCardsTested >= 1);
+    assert.ok(dashRes.body.stats.totalTimetablesGenerated >= 1);
+    assert.ok(dashRes.body.stats.lastAdmitCardTestedAt);
     assert.ok(dashRes.body.recentActivity.length >= 1);
   });
 
