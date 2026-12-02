@@ -30,6 +30,12 @@ async function generateTimetablePdf(req, res, next) {
     });
 
     const pdfBuffer = await generateTimetablePdfBuffer(verifiedTimetable);
+    if (!Buffer.isBuffer(pdfBuffer) || pdfBuffer.length === 0 || pdfBuffer.subarray(0, 5).toString() !== '%PDF-') {
+      return res.status(500).json({
+        success: false,
+        message: 'Generated timetable PDF was empty or invalid.'
+      });
+    }
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'attachment; filename="du-personalized-timetable.pdf"');
     res.setHeader('Content-Length', pdfBuffer.length);

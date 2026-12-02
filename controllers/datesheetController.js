@@ -10,6 +10,7 @@ const { extractDatesheetFromPdf } = require('../services/datesheetParser');
 const { validateDatesheetExtraction } = require('../services/datesheetValidator');
 const { hasCorruptedDevanagari } = require('../services/hindiOcrService');
 const { hasPdfMagicHeader } = require('../middleware/upload');
+const { generateDatesheetPdfBuffer } = require('../services/pdfGenerator');
 const { logAdminActivity } = require('./adminController');
 const {
   normalizePaperCode,
@@ -273,10 +274,20 @@ async function getPublicDatesheetById(req, res, next) {
   }
 }
 
+function buildSafeContentDisposition(downloadMode, rawName) {
+  const cleanName = String(rawName || 'du-datesheet.pdf').replace(/[\r\n"]/g, '').trim() || 'du-datesheet.pdf';
+  const ensuredPdf = cleanName.toLowerCase().endsWith('.pdf') ? cleanName : `${cleanName}.pdf`;
+  const asciiFallback = ensuredPdf.replace(/[^\x20-\x7E]/g, '_').replace(/_{2,}/g, '_') || 'du-datesheet.pdf';
+  const encoded = encodeURIComponent(ensuredPdf);
+  return `${downloadMode ? 'attachment' : 'inline'}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
 async function downloadDatesheetPdf(req, res, next) {
   try {
     const { id } = req.params;
-    const datesheet = await Datesheet.findById(id).lean();
+    const datesheet = await Datesheet.findById(id)
+      .populate('courseId', 'courseName courseCode')
+      .lean();
     if (!datesheet) {
       return res.status(404).json({ success: false, message: 'Datesheet not found.' });
     }
@@ -284,19 +295,38 @@ async function downloadDatesheetPdf(req, res, next) {
       return res.status(404).json({ success: false, message: 'Published datesheet not found.' });
     }
 
+    const downloadMode = req.query.download === 'true';
+    const forceGenerated = req.query.generated === 'true';
     const fileName = path.basename(datesheet.originalPdfUrl || '');
-    const filePath = path.join(env.datesheetsUploadDir, fileName);
-    if (!fileName || !fs.existsSync(filePath)) {
-      return res.status(404).json({ success: false, message: 'PDF file not found on server.' });
+    const filePath = fileName ? path.join(env.datesheetsUploadDir, fileName) : '';
+    const hasValidOriginal =
+      !forceGenerated &&
+      Boolean(filePath) &&
+      fs.existsSync(filePath) &&
+      fs.statSync(filePath).size > 0 &&
+      (await hasPdfMagicHeader(filePath));
+
+    const displayFilename = datesheet.originalPdfName || fileName || `${datesheet.title || 'du-datesheet'}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', buildSafeContentDisposition(downloadMode, displayFilename));
+
+    if (hasValidOriginal) {
+      return res.sendFile(filePath);
     }
 
-    const downloadMode = req.query.download === 'true';
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader(
-      'Content-Disposition',
-      `${downloadMode ? 'attachment' : 'inline'}; filename="${datesheet.originalPdfName || fileName}"`
-    );
-    return res.sendFile(filePath);
+    // Fallback for ephemeral filesystems (e.g. Render restarts) or DB-created schedules:
+    // render the complete official DU datesheet PDF directly from verified MongoDB records.
+    const examinations = await Examination.find({ datesheetId: datesheet._id })
+      .sort({ examinationDate: 1, startTime: 1, paperCode: 1 })
+      .lean();
+
+    const pdfBuffer = await generateDatesheetPdfBuffer(datesheet, examinations);
+    if (!Buffer.isBuffer(pdfBuffer) || pdfBuffer.length === 0) {
+      return res.status(500).json({ success: false, message: 'Failed to generate datesheet PDF.' });
+    }
+
+    res.setHeader('Content-Length', pdfBuffer.length);
+    return res.send(pdfBuffer);
   } catch (err) {
     return next(err);
   }
