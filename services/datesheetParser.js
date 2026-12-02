@@ -5,6 +5,7 @@ const { validateDatesheetExtraction } = require('./datesheetValidator');
 const {
   hasDevanagari,
   hasCorruptedDevanagari,
+  repairMojibakeText,
   recoverHindiCellsWithOcr
 } = require('./hindiOcrService');
 const {
@@ -470,18 +471,22 @@ function computeBlocksBbox(blocks) {
     const rawDateText = (dateMap.get(i) || []).map((b) => b.text).join(' ').trim();
     const rawTimeText = (timeMap.get(i) || []).map((b) => b.text).join(' ').trim();
     const subjBlocks = subjectMap.get(i) || [];
-    const subject = subjBlocks
-      .map((b) => b.text)
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const subject = repairMojibakeText(
+      subjBlocks
+        .map((b) => b.text)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    );
     const rawSemText = (semesterMap.get(i) || []).map((b) => b.text).join(' ').trim();
     const descBlocks = descMap.get(i) || [];
-    const description = descBlocks
-      .map((b) => b.text)
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const description = repairMojibakeText(
+      descBlocks
+        .map((b) => b.text)
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    );
 
     const parsedRowIsoDate = rawDateText ? toIsoDateString(rawDateText) : '';
     const examinationDate = parsedRowIsoDate || group.examinationDate;

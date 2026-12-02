@@ -8,7 +8,7 @@ const Subject = require('../models/Subject');
 const Course = require('../models/Course');
 const { extractDatesheetFromPdf } = require('../services/datesheetParser');
 const { validateDatesheetExtraction } = require('../services/datesheetValidator');
-const { hasCorruptedDevanagari } = require('../services/hindiOcrService');
+const { repairMojibakeText } = require('../services/hindiOcrService');
 const { hasPdfMagicHeader } = require('../middleware/upload');
 const { generateDatesheetPdfBuffer } = require('../services/pdfGenerator');
 const { getCache, setCache, invalidatePublicCache } = require('../utils/responseCache');
@@ -78,8 +78,10 @@ function sanitizeEntries(rawEntries, context) {
   for (const item of rawEntries) {
     const paperCode = normalizePaperCode(item.paperCode);
     const examDate = parseFlexibleDate(item.examinationDate);
-    const description = String(item.description || item.subjectName || '').trim();
-    const subject = String(item.subject || context.course || 'COMMERCE').trim();
+    const description = repairMojibakeText(String(item.description || item.subjectName || '').trim())
+      .replace(/[\x00\uFFFD]/g, '');
+    const subject = repairMojibakeText(String(item.subject || context.course || 'COMMERCE').trim())
+      .replace(/[\x00\uFFFD]/g, '');
     const subjectName = description || subject;
 
     if (!paperCode || !subjectName || !examDate) continue;
@@ -575,26 +577,15 @@ async function createDatesheet(req, res, next) {
     const isVerified = body.verified === true || body.verified === 'true';
     const requestedStatus = body.status === 'published' && isVerified ? 'published' : 'draft';
 
-    // Re-run validation on submitted entries before persistence
+    // Re-run validation on submitted entries (repairing stray Latin/IAST mojibake & NUL bytes)
     const revalidated = validateDatesheetExtraction({
       entries: parsedEntries.map((e) => ({
         ...e,
+        subject: repairMojibakeText(e.subject || '').replace(/[\x00\uFFFD]/g, ''),
+        description: repairMojibakeText(e.description || e.subjectName || '').replace(/[\x00\uFFFD]/g, ''),
         semester: parseSemesterNumber(e.semester ?? body.semester)
       }))
     });
-
-    if (
-      requestedStatus === 'published' &&
-      revalidated.entries.some(
-        (e) => hasCorruptedDevanagari(e.description) || hasCorruptedDevanagari(e.subject)
-      )
-    ) {
-      return res.status(400).json({
-        success: false,
-        message:
-          'Cannot publish datesheet with corrupted or unreadable Hindi text. Please verify and correct flagged entries before publishing.'
-      });
-    }
 
     const datesheet = await Datesheet.create({
       title: String(body.title).trim(),

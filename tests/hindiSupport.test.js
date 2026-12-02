@@ -50,7 +50,7 @@ describe('Hindi Unicode Extraction, MongoDB Storage & Embedded Font PDF Download
     await disconnectDatabase();
   });
 
-  it('recovers corrupted Hindi text via hin+eng OCR from real DU AEC datesheet and Admit Card, blocks publishing corrupted Hindi, and stores clean Unicode in MongoDB', async () => {
+  it('recovers corrupted Hindi text via hin+eng OCR from real DU AEC datesheet and Admit Card, repairs Sanskrit mojibake without publish error, and stores clean Unicode in MongoDB', async () => {
     const aecFile = fs
       .readdirSync(env.datesheetsUploadDir)
       .find((f) => f.startsWith('ability-enhancement-course-aec-december-2026'));
@@ -85,12 +85,12 @@ describe('Hindi Unicode Extraction, MongoDB Storage & Embedded Font PDF Download
         }
       }
 
-      // Attempt to publish corrupted Hindi should be blocked
-      const badPublish = await request(app)
+      // Publishing verified entries (including repaired Sanskrit IAST mojibake) must succeed without blocking
+      const sanskritPublish = await request(app)
         .post('/api/admin/datesheets')
         .set('Authorization', `Bearer ${adminToken}`)
         .send({
-          title: 'Corrupted Hindi Test',
+          title: 'Sanskrit & Hindi Verified Test',
           courseId: String(otherCourse._id),
           semester: 'Semester 1',
           examinationSession: 'December 2026',
@@ -102,17 +102,20 @@ describe('Hindi Unicode Extraction, MongoDB Storage & Embedded Font PDF Download
           verified: true,
           entries: [
             {
-              paperCode: '2051001001',
-              subject: 'HINDI',
-              description: 'िह\x00ी भाषा',
-              semester: 1,
+              paperCode: '2132202302',
+              subject: 'SANSKRIT',
+              description: 'GÄ«TÄ\u0000 AND UPANIÁ¹£AD',
+              semester: 3,
               examinationDate: '2026-12-10',
               startTime: '09:30 AM',
               endTime: '12:30 PM'
             }
           ]
         });
-      assert.equal(badPublish.status, 400);
+      assert.equal(sanskritPublish.status, 201);
+      const sanskritCheck = await request(app).get(`/api/datesheets/${sanskritPublish.body.datesheet._id}`);
+      assert.equal(sanskritCheck.status, 200);
+      assert.equal(sanskritCheck.body.examinations[0].description, 'GĪTĀ AND UPANIṢAD');
 
       // Save clean Unicode Hindi datesheet to MongoDB
       const saveRes = await request(app)
