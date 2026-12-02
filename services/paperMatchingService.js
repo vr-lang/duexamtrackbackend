@@ -123,6 +123,7 @@ async function matchPapersToDatesheets({
   }
 
   const allPublishedDatesheets = await Datesheet.find(dsQuery)
+    .select('_id title course courseId scheme semester semestersCovered examinationSession studentCategory studentCategories revisionNumber lastUpdated')
     .populate('courseId', 'courseName courseCode')
     .sort({ lastUpdated: -1, revisionNumber: -1 })
     .lean();
@@ -142,6 +143,7 @@ async function matchPapersToDatesheets({
       datesheetId: { $in: datesheetIds },
       paperCode: { $in: allCodes }
     })
+      .select('-rawPdfText -ocrExtractedText -validationNotes')
       .sort({ examinationDate: 1, startTime: 1 })
       .lean();
   }

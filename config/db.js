@@ -19,7 +19,10 @@ async function connectDatabase() {
 
   try {
     await mongoose.connect(env.mongodbUri, {
-      serverSelectionTimeoutMS: 3500
+      serverSelectionTimeoutMS: 5000,
+      maxPoolSize: 15,
+      minPoolSize: 2,
+      socketTimeoutMS: 45000
     });
     console.log('[DB] Connected to MongoDB');
     return { mode: 'mongodb', uri: env.mongodbUri };

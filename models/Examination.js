@@ -133,6 +133,8 @@ const examinationSchema = new mongoose.Schema(
 );
 
 examinationSchema.index({ paperCode: 1 });
+examinationSchema.index({ datesheetId: 1, paperCode: 1 });
+examinationSchema.index({ datesheetId: 1, examinationDate: 1, startTime: 1, paperCode: 1 });
 examinationSchema.index({ course: 1, semester: 1 });
 examinationSchema.index({ courseId: 1, semester: 1, examinationSession: 1 });
 examinationSchema.index({ examinationDate: 1 });

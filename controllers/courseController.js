@@ -1,11 +1,21 @@
 const Course = require('../models/Course');
 const Datesheet = require('../models/Datesheet');
+const { getCache, setCache, invalidatePublicCache } = require('../utils/responseCache');
 const { logAdminActivity } = require('./adminController');
 
 async function listPublicCourses(_req, res, next) {
   try {
+    res.setHeader('Cache-Control', 'public, max-age=30, stale-while-revalidate=120');
+    const cached = getCache('public:courses');
+    if (cached) {
+      return res.json(cached);
+    }
+
     const [courses, counts] = await Promise.all([
-      Course.find({ status: 'active' }).sort({ createdAt: 1 }).lean(),
+      Course.find({ status: 'active' })
+        .select('courseName courseCode description categoryGroup accentColor status createdAt')
+        .sort({ createdAt: 1 })
+        .lean(),
       Datesheet.aggregate([
         { $match: { status: 'published' } },
         { $group: { _id: '$courseId', count: { $sum: 1 } } }
@@ -18,7 +28,9 @@ async function listPublicCourses(_req, res, next) {
       publishedDatesheetCount: countMap.get(String(course._id)) || 0
     }));
 
-    return res.json({ success: true, courses: enriched });
+    const payload = { success: true, courses: enriched };
+    setCache('public:courses', payload, 60000);
+    return res.json(payload);
   } catch (err) {
     return next(err);
   }
@@ -69,6 +81,7 @@ async function createCourse(req, res, next) {
       details: `Code: ${course.courseCode}`
     });
 
+    invalidatePublicCache();
     return res.status(201).json({ success: true, course });
   } catch (err) {
     return next(err);
@@ -105,6 +118,7 @@ async function updateCourse(req, res, next) {
       details: `Status: ${course.status}`
     });
 
+    invalidatePublicCache();
     return res.json({ success: true, course });
   } catch (err) {
     return next(err);
@@ -134,6 +148,7 @@ async function deleteCourse(req, res, next) {
       targetTitle: course.courseName
     });
 
+    invalidatePublicCache();
     return res.json({ success: true, message: 'Course deleted successfully.' });
   } catch (err) {
     return next(err);

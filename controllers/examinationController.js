@@ -1,9 +1,17 @@
 const Datesheet = require('../models/Datesheet');
 const Examination = require('../models/Examination');
+const { getCache, setCache } = require('../utils/responseCache');
 const { normalizePaperCode, escapeRegex } = require('../utils/normalize');
 
 async function searchExaminations(req, res, next) {
   try {
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    const cacheKey = `public:search:${JSON.stringify(req.query || {})}`;
+    const cached = getCache(cacheKey);
+    if (cached) {
+      return res.json(cached);
+    }
+
     const {
       q,
       subjectName,
@@ -23,16 +31,19 @@ async function searchExaminations(req, res, next) {
     }
 
     const publishedDatesheets = await Datesheet.find(dsFilter)
+      .select('_id title studentCategory isRevised revisionNumber lastUpdated originalPdfUrl courseId examinationSession')
       .populate('courseId', 'courseName courseCode accentColor')
       .lean();
 
     if (publishedDatesheets.length === 0) {
-      return res.json({
+      const emptyPayload = {
         success: true,
         examinations: [],
         datesheets: [],
         pagination: { page: 1, limit: 20, total: 0, totalPages: 1 }
-      });
+      };
+      setCache(cacheKey, emptyPayload, 20000);
+      return res.json(emptyPayload);
     }
 
     const dsMap = new Map(publishedDatesheets.map((d) => [String(d._id), d]));
@@ -61,6 +72,7 @@ async function searchExaminations(req, res, next) {
 
     const [examinations, total] = await Promise.all([
       Examination.find(examFilter)
+        .select('-rawPdfText -ocrExtractedText -validationNotes')
         .sort({ examinationDate: 1, examinationStartTime: 1 })
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum)
@@ -101,7 +113,7 @@ async function searchExaminations(req, res, next) {
       );
     }
 
-    return res.json({
+    const responsePayload = {
       success: true,
       examinations: enrichedExams,
       datesheets: matchingDatesheets.slice(0, 8),
@@ -111,7 +123,9 @@ async function searchExaminations(req, res, next) {
         total,
         totalPages: Math.ceil(total / limitNum) || 1
       }
-    });
+    };
+    setCache(cacheKey, responsePayload, 20000);
+    return res.json(responsePayload);
   } catch (err) {
     return next(err);
   }

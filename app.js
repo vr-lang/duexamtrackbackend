@@ -66,6 +66,7 @@ app.use(express.urlencoded({ extended: true, limit: '35mb' }));
 app.use(
   '/uploads/datesheets',
   express.static(env.datesheetsUploadDir, {
+    maxAge: '1h',
     setHeaders: (res) => {
       res.setHeader('Content-Type', 'application/pdf');
     }

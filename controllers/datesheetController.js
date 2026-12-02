@@ -11,6 +11,7 @@ const { validateDatesheetExtraction } = require('../services/datesheetValidator'
 const { hasCorruptedDevanagari } = require('../services/hindiOcrService');
 const { hasPdfMagicHeader } = require('../middleware/upload');
 const { generateDatesheetPdfBuffer } = require('../services/pdfGenerator');
+const { getCache, setCache, invalidatePublicCache } = require('../utils/responseCache');
 const { logAdminActivity } = require('./adminController');
 const {
   normalizePaperCode,
@@ -181,33 +182,80 @@ async function replaceExaminationsSafely(datesheetId, newEntries) {
 }
 
 async function upsertSubjectsFromEntries(entries, courseId, defaultSemester) {
+  if (!Array.isArray(entries) || entries.length === 0) return;
+
+  const dedupOps = new Map();
   for (const entry of entries) {
     const semLabel = entry.semesterLabel || formatSemesterLabel(entry.semester || defaultSemester);
-    await Subject.updateOne(
-      {
-        paperCode: entry.paperCode,
-        courseId,
-        semester: semLabel,
-        examinationType: entry.examinationType
-      },
-      {
-        $setOnInsert: {
-          subjectName: entry.description || entry.subjectName,
+    const dedupKey = `${entry.paperCode}|${courseId}|${semLabel}|${entry.examinationType}`;
+    if (dedupOps.has(dedupKey)) continue;
+    dedupOps.set(dedupKey, {
+      updateOne: {
+        filter: {
           paperCode: entry.paperCode,
           courseId,
           semester: semLabel,
-          examinationType: entry.examinationType,
-          status: 'active'
-        }
-      },
-      { upsert: true }
-    );
+          examinationType: entry.examinationType
+        },
+        update: {
+          $setOnInsert: {
+            subjectName: entry.description || entry.subjectName,
+            paperCode: entry.paperCode,
+            courseId,
+            semester: semLabel,
+            examinationType: entry.examinationType,
+            status: 'active'
+          }
+        },
+        upsert: true
+      }
+    });
+  }
+
+  const ops = Array.from(dedupOps.values());
+  if (ops.length > 0) {
+    await Subject.bulkWrite(ops, { ordered: false });
   }
 }
 
+async function getCachedPublishedFacets() {
+  const cached = getCache('public:datesheet_facets');
+  if (cached) return cached;
+
+  const [aggResult] = await Datesheet.aggregate([
+    { $match: { status: 'published' } },
+    {
+      $group: {
+        _id: null,
+        sessions: { $addToSet: '$examinationSession' },
+        academicYears: { $addToSet: '$academicYear' },
+        examinationTypes: { $addToSet: '$examinationType' }
+      }
+    }
+  ]);
+
+  const facets = {
+    sessions: (aggResult?.sessions || []).filter(Boolean).sort(),
+    academicYears: (aggResult?.academicYears || []).filter(Boolean).sort().reverse(),
+    examinationTypes: (aggResult?.examinationTypes || []).filter(Boolean).sort()
+  };
+  setCache('public:datesheet_facets', facets, 60000);
+  return facets;
+}
+
+const PUBLIC_DATESHEET_LIST_PROJECTION =
+  'title university course courseId scheme semester semestersCovered examinationSession academicYear examinationType studentCategory studentCategories publicationDate lastUpdated status revisionNumber isRevised';
+
 async function listPublicDatesheets(req, res, next) {
   try {
-    const { page = 1, limit = 12, sort = 'latest' } = req.query;
+    res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60');
+    const cacheKey = `public:datesheets:${JSON.stringify(req.query || {})}`;
+    const cached = getCache(cacheKey);
+    if (cached) {
+      return res.json(cached);
+    }
+
+    const { page = 1, limit = 12, sort = 'latest', includeFacets = 'true' } = req.query;
     const filter = buildDatesheetFilter(req.query, true);
     const pageNum = Math.max(1, Number(page) || 1);
     const limitNum = Math.min(50, Math.max(1, Number(limit) || 12));
@@ -216,34 +264,34 @@ async function listPublicDatesheets(req, res, next) {
       ? { isRevised: -1, lastUpdated: -1 }
       : { lastUpdated: -1, publicationDate: -1 };
 
-    const [datesheets, total, sessions, academicYears, examTypes] = await Promise.all([
+    const needFacets = includeFacets !== 'false';
+    const [datesheets, total, facets] = await Promise.all([
       Datesheet.find(filter)
+        .select(PUBLIC_DATESHEET_LIST_PROJECTION)
         .populate('courseId', 'courseName courseCode accentColor')
         .sort(sortSpec)
         .skip((pageNum - 1) * limitNum)
         .limit(limitNum)
         .lean(),
       Datesheet.countDocuments(filter),
-      Datesheet.distinct('examinationSession', { status: 'published' }),
-      Datesheet.distinct('academicYear', { status: 'published' }),
-      Datesheet.distinct('examinationType', { status: 'published' })
+      needFacets
+        ? getCachedPublishedFacets()
+        : Promise.resolve({ sessions: [], academicYears: [], examinationTypes: [] })
     ]);
 
-    return res.json({
+    const payload = {
       success: true,
       datesheets,
-      facets: {
-        sessions: sessions.sort(),
-        academicYears: academicYears.sort().reverse(),
-        examinationTypes: examTypes.sort()
-      },
+      facets,
       pagination: {
         page: pageNum,
         limit: limitNum,
         total,
         totalPages: Math.ceil(total / limitNum) || 1
       }
-    });
+    };
+    setCache(cacheKey, payload, 30000);
+    return res.json(payload);
   } catch (err) {
     return next(err);
   }
@@ -251,7 +299,14 @@ async function listPublicDatesheets(req, res, next) {
 
 async function getPublicDatesheetById(req, res, next) {
   try {
+    res.setHeader('Cache-Control', 'public, max-age=20, stale-while-revalidate=90');
     const { id } = req.params;
+    const cacheKey = `public:datesheet_detail:${id}`;
+    const cached = getCache(cacheKey);
+    if (cached) {
+      return res.json(cached);
+    }
+
     const datesheet = await Datesheet.findOne({ _id: id, status: 'published' })
       .populate('courseId', 'courseName courseCode accentColor')
       .lean();
@@ -261,14 +316,17 @@ async function getPublicDatesheetById(req, res, next) {
     }
 
     const examinations = await Examination.find({ datesheetId: datesheet._id })
+      .select('-rawPdfText -ocrExtractedText -validationNotes')
       .sort({ examinationDate: 1, startTime: 1, paperCode: 1 })
       .lean();
 
-    return res.json({
+    const payload = {
       success: true,
       datesheet,
       examinations
-    });
+    };
+    setCache(cacheKey, payload, 45000);
+    return res.json(payload);
   } catch (err) {
     return next(err);
   }
@@ -599,6 +657,7 @@ async function createDatesheet(req, res, next) {
       details: `${cleanEntries.length} paper(s), status: ${datesheet.status}`
     });
 
+    invalidatePublicCache();
     return res.status(201).json({
       success: true,
       datesheet,
@@ -794,6 +853,7 @@ async function updateDatesheet(req, res, next) {
       details: `Revision #${existing.revisionNumber}`
     });
 
+    invalidatePublicCache();
     return res.json({ success: true, datesheet: existing });
   } catch (err) {
     return next(err);
@@ -836,6 +896,7 @@ async function publishDatesheet(req, res, next) {
       targetTitle: datesheet.title
     });
 
+    invalidatePublicCache();
     return res.json({ success: true, datesheet });
   } catch (err) {
     return next(err);
@@ -859,6 +920,7 @@ async function deleteDatesheet(req, res, next) {
       targetTitle: datesheet.title
     });
 
+    invalidatePublicCache();
     return res.json({ success: true, message: 'Datesheet and linked examinations deleted.' });
   } catch (err) {
     return next(err);

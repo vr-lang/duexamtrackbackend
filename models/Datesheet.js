@@ -135,7 +135,9 @@ const datesheetSchema = new mongoose.Schema(
 );
 
 datesheetSchema.index({ status: 1, courseId: 1, semester: 1, examinationSession: 1 });
-datesheetSchema.index({ status: 1, lastUpdated: -1 });
+datesheetSchema.index({ status: 1, lastUpdated: -1, publicationDate: -1 });
+datesheetSchema.index({ status: 1, isRevised: -1, lastUpdated: -1 });
+datesheetSchema.index({ status: 1, courseId: 1, lastUpdated: -1 });
 datesheetSchema.index({ studentCategory: 1, academicYear: 1, examinationType: 1 });
 datesheetSchema.index({ course: 1, semestersCovered: 1 });
 datesheetSchema.index({ title: 'text', examinationSession: 'text', course: 'text' });

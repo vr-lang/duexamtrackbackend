@@ -32,6 +32,6 @@ const examinationSessionSchema = new mongoose.Schema(
 );
 
 examinationSessionSchema.index({ sessionName: 1, academicYear: 1, semester: 1 });
-examinationSessionSchema.index({ status: 1 });
+examinationSessionSchema.index({ status: 1, academicYear: -1, createdAt: -1 });
 
 module.exports = mongoose.model('ExaminationSession', examinationSessionSchema);
